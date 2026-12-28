@@ -1,0 +1,36 @@
+# lengkeng dev database (postgres 18). Port 5439 sengaja beda dari sanca
+# (5433), salak (5435), orange (5437), lime (5438) supaya `make db` antar
+# service tidak saling tabrak.
+name: lengkeng
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: lengkeng
+      POSTGRES_PASSWORD: lengkeng
+      POSTGRES_DB: lengkeng_dev
+    ports:
+      - "5439:5432"
+    volumes:
+      - lengkeng_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lengkeng -d lengkeng_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # NATS dev untuk outbox worker. Port 4225 beda dari jambu (4222).
+  nats:
+    image: docker.io/library/nats:2.10-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "4225:4222"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  lengkeng_pgdata:

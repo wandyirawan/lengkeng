@@ -1,0 +1,124 @@
+# AGENTS.md — Lengkeng (Master Lite Rumman · Rust + PostgreSQL)
+
+Dokumen ini **sumber kebenaran** lengkeng. Baca utuh sebelum menulis kode.
+Pola mengikuti salak (di atas kit pomace); tiket v0: lengkeng#1, keputusan
+payung rumman#12.
+
+---
+
+## 1. Apa yang dibangun
+
+Lengkeng = kamar master Rumman versi lite untuk rumah minimum ERP Tumbuh
+(sanca fondasi/IAM + lengkeng master + salak stok). Satu sumber kebenaran
+internal untuk:
+
+produk, varian, **SKU internal** (lowercase slug di varian, immutable),
+kategori, unit of measure, dan lokasi — status `draft/active/archived`.
+
+- **SKU adalah join key antar service.** Salak menyimpan stok per SKU ini;
+  lengkeng tidak pernah menyimpan stok.
+- Ditulis di Rust di atas kit pomace (`boot()`, health, telemetry, auth
+  sanca aud=`lengkeng`) — wiring non-DB datang dari pomace, bukan ditulis ulang.
+
+### Batas (non-scope v0 — jangan ditambah tanpa tiket)
+
+- **Tidak ada stok** — milik salak (qty per SKU per lokasi).
+- **Tidak ada harga beli/COGS/jurnal** — milik lime.
+- **Tidak ada konten/gallery/SEO produk** — milik granate (content room),
+  yang menunjuk produk lewat SKU.
+- **Tidak ada mapping marketplace/pricing/sync** — fase berikutnya.
+- Tidak ada order, pembayaran, atau inventory valuation di sini.
+
+## 2. Invariant
+
+1. **SKU immutable.** Hidup di `product_variants.sku` (unique, regex
+   `^[a-z0-9]+(-[a-z0-9]+)*$`, sama persis salak). Tidak ada route/field
+   update yang mengubahnya, dan trigger DB `LK001` menolak UPDATE sku.
+2. **Fail-closed config.** `DATABASE_URL` kosong = mati di boot. `IAM_URL`/
+   `IAM_JWKS_URL` setengah terisi = error di boot.
+3. **SQL tangan via macro sqlx** (`query!`/`query_as!`), cache `.sqlx/`
+   di-commit. Tidak ada ORM.
+4. **Migrasi hanya lewat `sqlx migrate`** (`make migrate` / `lengkeng migrate`).
+5. **Dependency satu arah:** `api → domain → db`. `db/` tidak boleh import
+   `api`/`domain`. Tanpa `mod.rs` (`api.rs` + `api/`, dst).
+
+## 3. Struktur
+
+```
+Cargo.toml                  pomace (git rev pin ddc1cde — pin pertama yang membawa modul events; salak masih di pin lama dan mendefinisikan envelope sendiri) + axum 0.8 + sqlx 0.9 + async-nats
+compose.yaml                postgres 18 dev (5439) + nats dev (4225)
+Makefile                    db, nats, dev, migrate, prepare, test, clippy
+migrations/                 0001 master lite + trigger SKU, 0002 event_outbox
+src/
+├── main.rs / cli.rs        serve | migrate
+├── config.rs               fail-fast (DATABASE_URL wajib; IAM_* pasangan; NATS_URL opsional)
+├── state.rs                AppState { cfg, pool, auth? }
+├── startup.rs              build_app() + run() (worker outbox opsional)
+├── api.rs / api/catalog.rs route mutasi (gate auth) + route baca; error {"detail": ...}
+├── domain/catalog.rs       use-case; mutasi produk/varian = data + outbox SATU tx
+├── db/catalog.rs           query_as! kategori/UoM/lokasi/produk/varian
+├── db/outbox.rs            enqueue/poll/mark_published
+└── events.rs               topik + envelope pomace + worker NATS
+tests/                      config, boot_smoke, db_catalog (sqlx::test), api_catalog (sqlx::test)
+.github/workflows/ci.yml    fmt + clippy -D warnings + test (postgres service, SQLX_OFFLINE)
+```
+
+Resep fitur baru: migrasi → `db/` → `domain/` → `api/` → `make prepare` →
+`make fmt clippy test`.
+
+## 4. API
+
+| Route | Method | Gate | Catatan |
+|---|---|---|---|
+| `/categories`, `/units-of-measure`, `/locations` | POST, GET list | POST butuh token bila IAM diset | slug/code unique; duplikat = 409 |
+| `/products` | POST, GET list | POST butuh token | `{name, slug, category_id?, status?}` |
+| `/products/{id}` | GET (dengan `variants`), PATCH | PATCH butuh token | PATCH hanya name/slug/category/status; **tidak ada field sku** |
+| `/products/{id}/variants` | POST (201), GET list | POST butuh token | `{sku, option_values?, base_unit_id?, status?}`; sku duplikat = 409 |
+
+Error bentuk `{"detail": "..."}`. Status tidak dikenal = 400. Produk tak
+ada = 404. Tanpa `IAM_*` (dev) route mutasi terbuka — di prod wajib diset.
+
+## 5. Konfigurasi env
+
+| Env | Wajib | Default | Isi |
+|---|---|---|---|
+| `DATABASE_URL` | ✅ | — | `postgres://lengkeng:lengkeng@localhost:5439/lengkeng_dev` |
+| `LENGKENG_BIND` | — | `127.0.0.1:4006` | alamat listen |
+| `IAM_URL` + `IAM_JWKS_URL` | pasangan | — | keduanya terisi → auth JWT RS256 dipasang pada route mutasi |
+| `IAM_JWT_AUDIENCE` | — | — | app slug sanca; daftarkan app `lengkeng` di sanca |
+| `IAM_APP_SLUG` | — | `lengkeng` | slug app |
+| `MUTATING_ROLES` | — | `admin,superadmin` | role boleh mutasi; `["*"]` = semua |
+| `NATS_URL` | — | — | diset = outbox worker menyala; tidak diset = mati + warning, event tertahan di outbox |
+
+`LOG_FORMAT`/`RUST_LOG`/`REDACTION_*` dibaca pomace `boot()` (redaksi strict default).
+
+## 6. Kontrak event
+
+Envelope v0 pomace (`{event_id, occurred_at, producer, data}`, producer =
+`lengkeng`), topik domain `catalog`:
+
+- `rumman.catalog.product.created` — data `{product_id, slug, name, status, category_id}`; `event_id` = id produk.
+- `rumman.catalog.product.updated` — PATCH non-archived; `event_id` baru (uuid v7).
+- `rumman.catalog.product.archived` — PATCH dengan status `archived`.
+- `rumman.catalog.variant.created` — data `{variant_id, product_id, sku, status, option_values, base_unit_id}`; `event_id` = id varian.
+
+Mekanisme: transactional outbox pola salak — baris `event_outbox` ditulis
+di tx yang sama dengan mutasi, worker poll 1 detik → publish NATS dengan
+header `Nats-Msg-Id: <event_id>` → tandai `published_at`. At-least-once;
+konsumen wajib idempotent per `event_id`. Rollback mutasi = tidak ada event.
+
+## 7. Dev
+
+```bash
+make db        # postgres 18 di 5439
+make nats      # nats dev di 4225 (opsional)
+make migrate   # sqlx migrate run
+make dev       # cargo watch
+make test      # butuh DATABASE_URL (Makefile meng-export dari DB_URL)
+make prepare   # refresh .sqlx setelah query/migrasi baru (wajib commit)
+```
+
+Test integrasi `#[sqlx::test]` terhadap Postgres nyata (db sementara per
+test). `SQLX_OFFLINE=true cargo build` hijau dari cache `.sqlx/`.
+
+Diperiksa: 2026-12-28 — v0 tiket #1.
