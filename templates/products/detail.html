@@ -1,0 +1,86 @@
+{% extends "layout.html" %}
+{% block title %}{{ product_name }}{% endblock %}
+{% block crumb %}<a href="/console/products">Produk</a> / {{ product_name }}{% endblock %}
+{% block content %}
+<h2>{{ product_name }}</h2>
+<p>
+  Slug: <code>{{ product_slug }}</code> ·
+  Status: <span class="badge">{{ product_status }}</span> ·
+  Kategori: {{ category_name }}
+</p>
+
+{% if let Some(pesan) = error %}
+<div class="alert alert-error" role="alert"><span>{{ pesan }}</span></div>
+{% endif %}
+
+<h3>Varian</h3>
+<p class="hint">SKU dibuat sekali dan tidak bisa diubah setelah tersimpan. SKU adalah penghubung ke stok (salak).</p>
+{% if variants.is_empty() %}
+<p class="hint">Belum ada varian. Tambahkan varian pertama di bawah.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>SKU</th><th>Pilihan</th><th>Satuan dasar</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for v in variants %}
+    <tr>
+      <td><code>{{ v.sku }}</code></td>
+      <td><code>{{ v.options_text }}</code></td>
+      <td>{{ v.unit_label }}</td>
+      <td><span class="badge">{{ v.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if can_write && product_status != "archived" %}
+<div class="card">
+  <h2>Tambah varian</h2>
+  <form method="post" action="/console/products/{{ product_id }}/variants">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="sku">SKU</label>
+      <input id="sku" type="text" name="sku" value="{{ form_sku }}" required>
+      <span class="hint">Unik se-lengkeng, huruf kecil/angka/strip. Contoh: <code>kaos-polos-putih-m</code>. Tidak bisa diubah setelah dibuat.</span>
+    </div>
+    <div class="field">
+      <label for="option_values">Pilihan varian (JSON object, boleh kosong)</label>
+      <input id="option_values" type="text" name="option_values" value="{{ form_option_values }}" placeholder='{"ukuran":"M","warna":"putih"}'>
+    </div>
+    <div class="field">
+      <label for="base_unit_id">Satuan dasar</label>
+      <select id="base_unit_id" name="base_unit_id">
+        <option value="">(tidak ditentukan)</option>
+        {% for u in units %}
+        <option value="{{ u.id }}" {% if u.id == form_base_unit_id %}selected{% endif %}>{{ u.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="vstatus">Status</label>
+      <select id="vstatus" name="status">
+        <option value="draft" {% if form_status == "draft" %}selected{% endif %}>Draft</option>
+        <option value="active" {% if form_status == "active" %}selected{% endif %}>Aktif</option>
+        <option value="archived" {% if form_status == "archived" %}selected{% endif %}>Diarsipkan</option>
+      </select>
+    </div>
+    <div class="row">
+      <button type="submit" class="btn btn-primary">Simpan varian</button>
+    </div>
+  </form>
+</div>
+
+<form method="post" action="/console/products/{{ product_id }}/archive" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <h2>Arsipkan produk</h2>
+  <p class="hint">Produk berubah status menjadi <b>archived</b>. Varian dan SKU-nya tetap ada (tidak dihapus) supaya stok lama tetap bisa ditelusuri.</p>
+  <button type="submit" class="btn btn-danger">Arsipkan produk ini</button>
+</form>
+{% endif %}
+
+{% if product_status == "archived" %}
+<div class="alert alert-ok" role="status"><span>Produk ini sudah diarsipkan.</span></div>
+{% endif %}
+{% endblock %}

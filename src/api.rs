@@ -10,7 +10,6 @@ use axum::http::{Method, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json, Router};
-use pomace::auth::AuthState;
 use pomace::registry::{Registry, RouteDef};
 use serde_json::json;
 
@@ -22,9 +21,14 @@ pub mod catalog;
 /// master. Selaraskan dengan registrasi app `lengkeng` di sanca.
 pub const MASTER_WRITE_PERMISSION: &str = "lengkeng.master.write";
 
-/// Registry route lengkeng terikat app: setiap route API dideklarasikan di
-/// sini. Route baca publik; route mutasi butuh [`MASTER_WRITE_PERMISSION`].
-/// Route yang tidak terdaftar ditolak pomace `enforce` (500, fail-closed).
+/// Registry route lengkeng terikat app: setiap route API **dan console**
+/// dideklarasikan di sini. Route baca publik; route mutasi butuh
+/// [`MASTER_WRITE_PERMISSION`]. Route console baca/login publik di
+/// registry, tetapi di mode IAM mereka tetap berada di balik
+/// `jwt_middleware` (lihat [`routes`]) sehingga tampilan console butuh
+/// token lengkeng yang sah; mutasi console butuh permission yang sama
+/// dengan mutasi API. Route yang tidak terdaftar ditolak pomace `enforce`
+/// (500, fail-closed).
 pub fn registry() -> Arc<Registry> {
     Arc::new(Registry::for_app(
         "lengkeng",
@@ -46,13 +50,44 @@ pub fn registry() -> Arc<Registry> {
                 "/products/{id}/variants",
                 MASTER_WRITE_PERMISSION,
             ),
+            // Console (#4): halaman baca + login/logout publik di registry…
+            RouteDef::public(Method::GET, "/console"),
+            RouteDef::public(Method::GET, "/console/login"),
+            RouteDef::public(Method::POST, "/console/login"),
+            RouteDef::public(Method::POST, "/console/logout"),
+            RouteDef::public(Method::GET, "/console/products"),
+            RouteDef::public(Method::GET, "/console/products/new"),
+            RouteDef::public(Method::GET, "/console/products/{id}"),
+            RouteDef::public(Method::GET, "/console/categories"),
+            RouteDef::public(Method::GET, "/console/units-of-measure"),
+            RouteDef::public(Method::GET, "/console/locations"),
+            // …mutasi console butuh permission master yang sama dengan API.
+            RouteDef::protected(Method::POST, "/console/products", MASTER_WRITE_PERMISSION),
+            RouteDef::protected(
+                Method::POST,
+                "/console/products/{id}/variants",
+                MASTER_WRITE_PERMISSION,
+            ),
+            RouteDef::protected(
+                Method::POST,
+                "/console/products/{id}/archive",
+                MASTER_WRITE_PERMISSION,
+            ),
+            RouteDef::protected(Method::POST, "/console/categories", MASTER_WRITE_PERMISSION),
+            RouteDef::protected(
+                Method::POST,
+                "/console/units-of-measure",
+                MASTER_WRITE_PERMISSION,
+            ),
+            RouteDef::protected(Method::POST, "/console/locations", MASTER_WRITE_PERMISSION),
         ],
     ))
 }
 
-pub fn routes(auth: Option<Arc<AuthState>>) -> Router<AppState> {
-    match auth {
+pub fn routes(state: &AppState) -> Router<AppState> {
+    match &state.auth {
         Some(auth_state) => {
+            let auth_state = auth_state.clone();
             let registry = registry();
             // Route baca publik tetap lewat `enforce`: route baru yang lupa
             // dideklarasikan tertutup (500), bukan terbuka diam-diam.
@@ -65,11 +100,34 @@ pub fn routes(auth: Option<Arc<AuthState>>) -> Router<AppState> {
             let protected = catalog::mutating_routes()
                 .route_layer(middleware::from_fn(pomace::registry::enforce))
                 .layer(middleware::from_fn(pomace::auth::jwt_middleware))
+                .layer(Extension(auth_state.clone()))
+                .layer(Extension(registry.clone()));
+            // Console terjaga: `session_gate` paling luar mengubah cookie
+            // sesi jadi header Authorization, lalu jwt+registry yang sama
+            // dengan API memeriksa token (pola sanca, disesuaikan: lengkeng
+            // memverifikasi lewat pomace, bukan kunci sendiri).
+            let console_guarded = crate::console::guarded_routes()
+                .route_layer(middleware::from_fn(pomace::registry::enforce))
+                .layer(middleware::from_fn(pomace::auth::jwt_middleware))
                 .layer(Extension(auth_state))
+                .layer(Extension(registry.clone()))
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    crate::console::session_gate,
+                ));
+            // Login/logout publik (tukar kredensial ke sanca / buang cookie).
+            let console_public = crate::console::public_routes()
+                .route_layer(middleware::from_fn(pomace::registry::enforce))
                 .layer(Extension(registry));
-            reads.merge(protected)
+            reads
+                .merge(protected)
+                .merge(console_guarded)
+                .merge(console_public)
         }
-        None => catalog::read_routes().merge(catalog::mutating_routes()),
+        None => catalog::read_routes()
+            .merge(catalog::mutating_routes())
+            .merge(crate::console::guarded_routes())
+            .merge(crate::console::public_routes()),
     }
 }
 
@@ -129,6 +187,43 @@ mod tests {
             (Method::GET, "/products/{id}"),
             (Method::GET, "/products/{id}/variants"),
             (Method::GET, "/variants/by-sku/{sku}"),
+        ] {
+            assert_eq!(
+                registry.check(&method, path),
+                Verdict::Public,
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn registry_console_mutasi_butuh_permission_baca_dan_login_publik() {
+        let registry = registry();
+        for (method, path) in [
+            (Method::POST, "/console/products"),
+            (Method::POST, "/console/products/{id}/variants"),
+            (Method::POST, "/console/products/{id}/archive"),
+            (Method::POST, "/console/categories"),
+            (Method::POST, "/console/units-of-measure"),
+            (Method::POST, "/console/locations"),
+        ] {
+            assert_eq!(
+                registry.check(&method, path),
+                Verdict::Permissions(vec![MASTER_WRITE_PERMISSION]),
+                "{method} {path}"
+            );
+        }
+        for (method, path) in [
+            (Method::GET, "/console"),
+            (Method::GET, "/console/login"),
+            (Method::POST, "/console/login"),
+            (Method::POST, "/console/logout"),
+            (Method::GET, "/console/products"),
+            (Method::GET, "/console/products/new"),
+            (Method::GET, "/console/products/{id}"),
+            (Method::GET, "/console/categories"),
+            (Method::GET, "/console/units-of-measure"),
+            (Method::GET, "/console/locations"),
         ] {
             assert_eq!(
                 registry.check(&method, path),

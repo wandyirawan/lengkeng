@@ -45,7 +45,7 @@ kategori, unit of measure, dan lokasi — status `draft/active/archived`.
 ## 3. Struktur
 
 ```
-Cargo.toml                  pomace (git rev pin 67503dc — registry enforcement per app; pin sebelumnya ddc1cde membawa modul events) + axum 0.8 + sqlx 0.9 + async-nats
+Cargo.toml                  pomace (git rev pin 67503dc — registry enforcement per app; pin sebelumnya ddc1cde membawa modul events) + axum 0.8 + sqlx 0.9 + async-nats + askama/axum-extra/rand/reqwest (console #4)
 compose.yaml                postgres 18 dev (5439) + nats dev (4225)
 Makefile                    db, nats, dev, migrate, prepare, test, clippy
 migrations/                 0001 master lite + trigger SKU, 0002 event_outbox
@@ -55,11 +55,15 @@ src/
 ├── state.rs                AppState { cfg, pool, auth? }
 ├── startup.rs              build_app() + run() (worker outbox opsional)
 ├── api.rs / api/catalog.rs registry pomace `for_app("lengkeng", …)` + route mutasi (gate JWT+scope) & baca publik; error {"detail": ...}
+├── console.rs              console server-rendered #4: login proxy sanca, cookie sesi, session_gate, CSRF, pesan error manusiawi
+├── console/catalog.rs      halaman produk (list/form/detail/varian/arsip) + referensi kategori/UoM/lokasi; mutasi via domain yang sama
+├── console/views.rs        struct template askama (render manual ke Html, tanpa askama_axum)
+├── templates/              layout + login + error + products/{list,form,detail} + reference (CSS kecil inline, form biasa + redirect PRG)
 ├── domain/catalog.rs       use-case; mutasi produk/varian = data + outbox SATU tx
 ├── db/catalog.rs           query_as! kategori/UoM/lokasi/produk/varian
 ├── db/outbox.rs            enqueue/poll/mark_published
 └── events.rs               topik + envelope pomace + worker NATS
-tests/                      config, boot_smoke, db_catalog (sqlx::test), api_catalog (sqlx::test), registry (sqlx::test)
+tests/                      config, boot_smoke, db_catalog (sqlx::test), api_catalog (sqlx::test), registry (sqlx::test), console (sqlx::test: dev + IAM cookie)
 .github/workflows/ci.yml    fmt + clippy -D warnings + test (postgres service, SQLX_OFFLINE)
 ```
 
@@ -75,6 +79,35 @@ Resep fitur baru: migrasi → `db/` → `domain/` → `api/` → `make prepare` 
 | `/products/{id}` | GET (dengan `variants`), PATCH | PATCH butuh token + scope | PATCH hanya name/slug/category/status; **tidak ada field sku** |
 | `/products/{id}/variants` | POST (201), GET list | POST butuh token + scope | `{sku, option_values?, base_unit_id?, status?}`; sku duplikat = 409 |
 | `/variants/by-sku/{sku}` | GET | publik (terdaftar di registry) | varian + `product` ringkas `{id, slug, name}`; sku tak valid = 400, tak ada = 404 |
+
+### Console admin (`/console`, tiket #4)
+
+Halaman server-rendered ala sanca (askama render manual ke `Html`, form
+HTML biasa + redirect PRG, jalan tanpa JavaScript): `/console` → daftar
+produk (search/filter/paging Fase A yang sama), tambah produk, detail
+produk (tambah varian — SKU dibuat sekali — dan arsipkan), serta halaman
+referensi kategori/UoM/lokasi (list + tambah). Error domain me-render
+ulang form dengan pesan Bahasa Indonesia yang manusiawi dan nilai input
+yang dipertahankan (SKU duplikat/slug invalid tampil jelas, bukan JSON).
+
+Login mengikuti pola sanca sejauh masuk akal untuk service terpisah —
+lengkeng bukan IAM, jadi tidak ada password/key sendiri:
+
+- Form email/password ditukar ke sanca `POST {IAM_URL}/api/auth/login`
+  dengan `app_slug` dari `IAM_APP_SLUG` (token beraud `lengkeng`, jalur
+  yang didokumentasikan seed app lengkeng di sanca). Password hanya
+  diteruskan, tidak disimpan/dilog; refresh token dibuang (logout lokal).
+- Access token disimpan di cookie httpOnly `lengkeng_access`;
+  `session_gate` menyuntikkan header `Authorization` sintetis, lalu
+  `jwt_middleware` + registry yang sama dengan API memverifikasi.
+  Tanpa cookie/token kedaluwarsa → 303 ke `/console/login?next=…`;
+  permission kurang → halaman 403 HTML.
+- Semua form POST console wajib CSRF double-submit cookie
+  (`lengkeng_csrf`, pola sanca). Route console terdaftar di registry yang
+  sama: halaman baca/login publik di registry (tetapi di balik
+  `jwt_middleware` saat IAM diset), mutasi butuh `lengkeng.master.write`.
+- Tanpa `IAM_*` (dev) console terbuka seperti API; halaman login
+  menjelaskan mode dev.
 
 Semua route API terdaftar di pomace `Registry::for_app("lengkeng", …)`
 (`src/api.rs`): route baca publik, route mutasi wajib permission
@@ -138,6 +171,9 @@ make prepare   # refresh .sqlx setelah query/migrasi baru (wajib commit)
 Test integrasi `#[sqlx::test]` terhadap Postgres nyata (db sementara per
 test). `SQLX_OFFLINE=true cargo build` hijau dari cache `.sqlx/`.
 
-Diperiksa: 2026-12-29 — tiket #3 (search/filter/pagination list +
-`GET /variants/by-sku/{sku}`), tiket #2 (pomace 67503dc, registry
-enforcement, permission mutasi `lengkeng.master.write`); v0 tiket #1.
+Diperiksa: 2026-12-29 — tiket #4 (console admin server-rendered: login
+proxy sanca + cookie sesi → gate pomace yang sama, halaman produk/varian/
+arsip + referensi, error form manusiawi, CSRF); tiket #3
+(search/filter/pagination list + `GET /variants/by-sku/{sku}`), tiket #2
+(pomace 67503dc, registry enforcement, permission mutasi
+`lengkeng.master.write`); v0 tiket #1.
