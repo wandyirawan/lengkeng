@@ -1,6 +1,6 @@
 //! Handler master lite. Tidak ada route/field yang mengubah SKU varian.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -31,6 +31,7 @@ pub fn read_routes() -> Router<AppState> {
         .route("/products", get(list_products))
         .route("/products/{id}", get(get_product))
         .route("/products/{id}/variants", get(list_variants))
+        .route("/variants/by-sku/{sku}", get(variant_by_sku))
 }
 
 impl From<DomainError> for ApiError {
@@ -59,6 +60,7 @@ impl From<DomainError> for ApiError {
             DomainError::UnitNotFound => {
                 (StatusCode::NOT_FOUND, "unit of measure not found".into())
             }
+            DomainError::InvalidPagination(m) => (StatusCode::BAD_REQUEST, m.clone()),
             DomainError::Database(e) => {
                 tracing::error!(error = %e, "db error pada route katalog");
                 (
@@ -89,8 +91,52 @@ async fn create_category(
         catalog::create_category(&s.pool, &slug, &b.name).await?,
     ))
 }
-async fn list_categories(State(s): State<AppState>) -> Result<Json<Vec<Category>>, ApiError> {
-    Ok(Json(catalog::list_categories(&s.pool).await?))
+/// Query list. Semua field string supaya parse manual bisa membalas
+/// 400 bentuk `{"detail": …}` yang konsisten (bukan rejection axum).
+/// `status`/`category_id` hanya dipakai list products; diabaikan list lain
+/// (kategori/UoM/lokasi memang tidak punya kolom status).
+#[derive(Debug, Deserialize)]
+struct ListQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    category_id: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    offset: Option<String>,
+}
+
+fn parse_page(query: &ListQuery) -> Result<(Option<i64>, Option<i64>), ApiError> {
+    let limit = query
+        .limit
+        .as_deref()
+        .map(|v| {
+            v.parse::<i64>()
+                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "limit must be an integer".into()))
+        })
+        .transpose()?;
+    let offset = query
+        .offset
+        .as_deref()
+        .map(|v| {
+            v.parse::<i64>()
+                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "offset must be an integer".into()))
+        })
+        .transpose()?;
+    Ok((limit, offset))
+}
+
+async fn list_categories(
+    State(s): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<Category>>, ApiError> {
+    let (limit, offset) = parse_page(&query)?;
+    Ok(Json(
+        catalog::list_categories(&s.pool, query.q, limit, offset).await?,
+    ))
 }
 async fn create_unit(
     State(s): State<AppState>,
@@ -101,8 +147,14 @@ async fn create_unit(
         .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "code is required".into()))?;
     Ok(Json(catalog::create_unit(&s.pool, &code, &b.name).await?))
 }
-async fn list_units(State(s): State<AppState>) -> Result<Json<Vec<UnitOfMeasure>>, ApiError> {
-    Ok(Json(catalog::list_units(&s.pool).await?))
+async fn list_units(
+    State(s): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<UnitOfMeasure>>, ApiError> {
+    let (limit, offset) = parse_page(&query)?;
+    Ok(Json(
+        catalog::list_units(&s.pool, query.q, limit, offset).await?,
+    ))
 }
 async fn create_location(
     State(s): State<AppState>,
@@ -115,8 +167,14 @@ async fn create_location(
         catalog::create_location(&s.pool, &code, &b.name).await?,
     ))
 }
-async fn list_locations(State(s): State<AppState>) -> Result<Json<Vec<Location>>, ApiError> {
-    Ok(Json(catalog::list_locations(&s.pool).await?))
+async fn list_locations(
+    State(s): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<Location>>, ApiError> {
+    let (limit, offset) = parse_page(&query)?;
+    Ok(Json(
+        catalog::list_locations(&s.pool, query.q, limit, offset).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,8 +241,40 @@ async fn update_product(
     Ok(Json(catalog::update_product(&s.pool, id, &upd).await?))
 }
 
-async fn list_products(State(s): State<AppState>) -> Result<Json<Vec<Product>>, ApiError> {
-    Ok(Json(catalog::list_products(&s.pool).await?))
+async fn list_products(
+    State(s): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<Product>>, ApiError> {
+    let (limit, offset) = parse_page(&query)?;
+    let category_id = query
+        .category_id
+        .as_deref()
+        .map(|v| {
+            Uuid::parse_str(v)
+                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "category_id must be a uuid".into()))
+        })
+        .transpose()?;
+    Ok(Json(
+        catalog::list_products(&s.pool, query.q, query.status, category_id, limit, offset).await?,
+    ))
+}
+
+/// Lookup varian by-SKU: varian + induk produk ringkas (`id`, `slug`,
+/// `name`). SKU tak valid = 400, tak ada = 404.
+async fn variant_by_sku(
+    State(s): State<AppState>,
+    Path(sku): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let (variant, product) = catalog::variant_by_sku(&s.pool, &sku)
+        .await?
+        .ok_or_else(|| not_found("variant not found"))?;
+    Ok(Json(json!({
+        "id": variant.id, "product_id": variant.product_id, "sku": variant.sku,
+        "option_values": variant.option_values, "base_unit_id": variant.base_unit_id,
+        "status": variant.status, "created_at": variant.created_at,
+        "updated_at": variant.updated_at,
+        "product": {"id": product.id, "slug": product.slug, "name": product.name},
+    })))
 }
 
 async fn get_product(

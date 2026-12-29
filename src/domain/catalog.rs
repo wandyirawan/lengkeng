@@ -20,6 +20,7 @@ pub enum DomainError {
     CategoryNotFound,
     ProductNotFound,
     UnitNotFound,
+    InvalidPagination(String),
     Database(sqlx::Error),
 }
 
@@ -38,6 +39,7 @@ impl std::fmt::Display for DomainError {
             Self::CategoryNotFound => write!(f, "category not found"),
             Self::ProductNotFound => write!(f, "product not found"),
             Self::UnitNotFound => write!(f, "unit of measure not found"),
+            Self::InvalidPagination(m) => write!(f, "{m}"),
             Self::Database(e) => write!(f, "db: {e}"),
         }
     }
@@ -126,8 +128,40 @@ pub async fn create_category(
         .map_err(|e| classify_unique(e, &slug))
 }
 
-pub async fn list_categories(pool: &PgPool) -> Result<Vec<Category>, DomainError> {
-    Ok(catalog::list_categories(pool).await?)
+/// Pagination list: default masuk akal, maks keras — list tidak pernah
+/// unbounded.
+pub const DEFAULT_LIMIT: i64 = 50;
+pub const MAX_LIMIT: i64 = 200;
+
+/// Normalisasi `limit`/`offset` dari klien: `None` = default; di luar
+/// rentang = 400 (`InvalidPagination`), bukan clamp diam-diam.
+pub fn normalize_page(limit: Option<i64>, offset: Option<i64>) -> Result<(i64, i64), DomainError> {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(DomainError::InvalidPagination(format!(
+            "limit must be between 1 and {MAX_LIMIT}"
+        )));
+    }
+    let offset = offset.unwrap_or(0);
+    if offset < 0 {
+        return Err(DomainError::InvalidPagination("offset must be >= 0".into()));
+    }
+    Ok((limit, offset))
+}
+
+/// `q` kosong/whitespace = tanpa filter.
+pub fn normalize_q(q: Option<String>) -> Option<String> {
+    q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub async fn list_categories(
+    pool: &PgPool,
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Category>, DomainError> {
+    let (limit, offset) = normalize_page(limit, offset)?;
+    Ok(catalog::list_categories(pool, normalize_q(q).as_deref(), limit, offset).await?)
 }
 
 pub async fn create_unit(
@@ -142,8 +176,14 @@ pub async fn create_unit(
         .map_err(|e| classify_unique(e, &code))
 }
 
-pub async fn list_units(pool: &PgPool) -> Result<Vec<UnitOfMeasure>, DomainError> {
-    Ok(catalog::list_units(pool).await?)
+pub async fn list_units(
+    pool: &PgPool,
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<UnitOfMeasure>, DomainError> {
+    let (limit, offset) = normalize_page(limit, offset)?;
+    Ok(catalog::list_units(pool, normalize_q(q).as_deref(), limit, offset).await?)
 }
 
 pub async fn create_location(
@@ -158,8 +198,14 @@ pub async fn create_location(
         .map_err(|e| classify_unique(e, &code))
 }
 
-pub async fn list_locations(pool: &PgPool) -> Result<Vec<Location>, DomainError> {
-    Ok(catalog::list_locations(pool).await?)
+pub async fn list_locations(
+    pool: &PgPool,
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Location>, DomainError> {
+    let (limit, offset) = normalize_page(limit, offset)?;
+    Ok(catalog::list_locations(pool, normalize_q(q).as_deref(), limit, offset).await?)
 }
 
 pub async fn create_product(
@@ -227,8 +273,46 @@ pub async fn get_product(pool: &PgPool, id: Uuid) -> Result<Option<Product>, Dom
     Ok(catalog::product_by_id(pool, id).await?)
 }
 
-pub async fn list_products(pool: &PgPool) -> Result<Vec<Product>, DomainError> {
-    Ok(catalog::list_products(pool).await?)
+pub async fn list_products(
+    pool: &PgPool,
+    q: Option<String>,
+    status: Option<String>,
+    category_id: Option<Uuid>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Product>, DomainError> {
+    let (limit, offset) = normalize_page(limit, offset)?;
+    let status = match status.filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(validate_status(&s)?),
+        None => None,
+    };
+    Ok(catalog::list_products(
+        pool,
+        normalize_q(q).as_deref(),
+        status.as_deref(),
+        category_id,
+        limit,
+        offset,
+    )
+    .await?)
+}
+
+/// Lookup varian by-SKU untuk klien (salak/console). SKU dinormalisasi
+/// sama seperti saat dibuat; tidak ketemu = `None` (→ 404 di api).
+pub async fn variant_by_sku(
+    pool: &PgPool,
+    sku: &str,
+) -> Result<Option<(ProductVariant, Product)>, DomainError> {
+    let sku = normalize_sku(sku)?;
+    let variant = catalog::variant_by_sku(pool, &sku).await?;
+    match variant {
+        Some(variant) => {
+            // FK product_id → products menjamin induk ada.
+            let product = catalog::product_by_id(pool, variant.product_id).await?;
+            Ok(product.map(|p| (variant, p)))
+        }
+        None => Ok(None),
+    }
 }
 
 pub async fn list_variants(
@@ -270,6 +354,20 @@ pub async fn create_variant(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pagination_default_dan_batas_keras() {
+        assert_eq!(normalize_page(None, None).unwrap(), (DEFAULT_LIMIT, 0));
+        assert_eq!(normalize_page(Some(1), Some(0)).unwrap(), (1, 0));
+        assert_eq!(
+            normalize_page(Some(MAX_LIMIT), None).unwrap(),
+            (MAX_LIMIT, 0)
+        );
+        assert!(normalize_page(Some(0), None).is_err());
+        assert!(normalize_page(Some(MAX_LIMIT + 1), None).is_err());
+        assert!(normalize_page(Some(-1), None).is_err());
+        assert!(normalize_page(None, Some(-1)).is_err());
+    }
 
     #[test]
     fn sku_dinormalisasi_ke_slug_lowercase() {
