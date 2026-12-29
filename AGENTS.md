@@ -45,7 +45,7 @@ kategori, unit of measure, dan lokasi — status `draft/active/archived`.
 ## 3. Struktur
 
 ```
-Cargo.toml                  pomace (git rev pin ddc1cde — pin pertama yang membawa modul events; salak masih di pin lama dan mendefinisikan envelope sendiri) + axum 0.8 + sqlx 0.9 + async-nats
+Cargo.toml                  pomace (git rev pin 67503dc — registry enforcement per app; pin sebelumnya ddc1cde membawa modul events) + axum 0.8 + sqlx 0.9 + async-nats
 compose.yaml                postgres 18 dev (5439) + nats dev (4225)
 Makefile                    db, nats, dev, migrate, prepare, test, clippy
 migrations/                 0001 master lite + trigger SKU, 0002 event_outbox
@@ -54,12 +54,12 @@ src/
 ├── config.rs               fail-fast (DATABASE_URL wajib; IAM_* pasangan; NATS_URL opsional)
 ├── state.rs                AppState { cfg, pool, auth? }
 ├── startup.rs              build_app() + run() (worker outbox opsional)
-├── api.rs / api/catalog.rs route mutasi (gate auth) + route baca; error {"detail": ...}
+├── api.rs / api/catalog.rs registry pomace `for_app("lengkeng", …)` + route mutasi (gate JWT+scope) & baca publik; error {"detail": ...}
 ├── domain/catalog.rs       use-case; mutasi produk/varian = data + outbox SATU tx
 ├── db/catalog.rs           query_as! kategori/UoM/lokasi/produk/varian
 ├── db/outbox.rs            enqueue/poll/mark_published
 └── events.rs               topik + envelope pomace + worker NATS
-tests/                      config, boot_smoke, db_catalog (sqlx::test), api_catalog (sqlx::test)
+tests/                      config, boot_smoke, db_catalog (sqlx::test), api_catalog (sqlx::test), registry (sqlx::test)
 .github/workflows/ci.yml    fmt + clippy -D warnings + test (postgres service, SQLX_OFFLINE)
 ```
 
@@ -70,13 +70,21 @@ Resep fitur baru: migrasi → `db/` → `domain/` → `api/` → `make prepare` 
 
 | Route | Method | Gate | Catatan |
 |---|---|---|---|
-| `/categories`, `/units-of-measure`, `/locations` | POST, GET list | POST butuh token bila IAM diset | slug/code unique; duplikat = 409 |
-| `/products` | POST, GET list | POST butuh token | `{name, slug, category_id?, status?}` |
-| `/products/{id}` | GET (dengan `variants`), PATCH | PATCH butuh token | PATCH hanya name/slug/category/status; **tidak ada field sku** |
-| `/products/{id}/variants` | POST (201), GET list | POST butuh token | `{sku, option_values?, base_unit_id?, status?}`; sku duplikat = 409 |
+| `/categories`, `/units-of-measure`, `/locations` | POST, GET list | POST butuh token + scope `lengkeng.master.write` bila IAM diset | slug/code unique; duplikat = 409 |
+| `/products` | POST, GET list | POST butuh token + scope | `{name, slug, category_id?, status?}` |
+| `/products/{id}` | GET (dengan `variants`), PATCH | PATCH butuh token + scope | PATCH hanya name/slug/category/status; **tidak ada field sku** |
+| `/products/{id}/variants` | POST (201), GET list | POST butuh token + scope | `{sku, option_values?, base_unit_id?, status?}`; sku duplikat = 409 |
+
+Semua route API terdaftar di pomace `Registry::for_app("lengkeng", …)`
+(`src/api.rs`): route baca publik, route mutasi wajib permission
+`lengkeng.master.write` di klaim `scope` token sanca (dan `aud` harus
+memuat `lengkeng`). Route yang tidak terdaftar ditolak 500 (fail-closed);
+permission kurang / aud app lain = 403; tanpa token = 401. Gate role
+lama `MUTATING_ROLES` tetap berlaku di `jwt_middleware` (lapis luar).
 
 Error bentuk `{"detail": "..."}`. Status tidak dikenal = 400. Produk tak
-ada = 404. Tanpa `IAM_*` (dev) route mutasi terbuka — di prod wajib diset.
+ada = 404. Tanpa `IAM_*` (dev) registry/JWT tidak dipasang dan route
+mutasi terbuka — di prod wajib diset.
 
 ## 5. Konfigurasi env
 
@@ -87,7 +95,7 @@ ada = 404. Tanpa `IAM_*` (dev) route mutasi terbuka — di prod wajib diset.
 | `IAM_URL` + `IAM_JWKS_URL` | pasangan | — | keduanya terisi → auth JWT RS256 dipasang pada route mutasi |
 | `IAM_JWT_AUDIENCE` | — | — | app slug sanca; daftarkan app `lengkeng` di sanca |
 | `IAM_APP_SLUG` | — | `lengkeng` | slug app |
-| `MUTATING_ROLES` | — | `admin,superadmin` | role boleh mutasi; `["*"]` = semua |
+| `MUTATING_ROLES` | — | `admin,superadmin` | role boleh mutasi (gate JWT); ditambah wajib scope `lengkeng.master.write` di token (gate registry); `["*"]` = semua role |
 | `NATS_URL` | — | — | diset = outbox worker menyala; tidak diset = mati + warning, event tertahan di outbox |
 
 `LOG_FORMAT`/`RUST_LOG`/`REDACTION_*` dibaca pomace `boot()` (redaksi strict default).
@@ -121,4 +129,5 @@ make prepare   # refresh .sqlx setelah query/migrasi baru (wajib commit)
 Test integrasi `#[sqlx::test]` terhadap Postgres nyata (db sementara per
 test). `SQLX_OFFLINE=true cargo build` hijau dari cache `.sqlx/`.
 
-Diperiksa: 2026-12-28 — v0 tiket #1.
+Diperiksa: 2026-12-29 — tiket #2 (pomace 67503dc, registry enforcement,
+permission mutasi `lengkeng.master.write`); v0 tiket #1.

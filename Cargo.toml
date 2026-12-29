@@ -6,7 +6,7 @@ description = "Rumman master lite — kamar master produk/varian/SKU/kategori/Uo
 license = "Apache-2.0"
 
 [dependencies]
-pomace = { git = "https://github.com/wandyirawan/pomace", rev = "ddc1cdea93759e70367da26fbfe38e3e8e5043e4" }
+pomace = { git = "https://github.com/wandyirawan/pomace", rev = "67503dc8e602e725d0c2ebd0d4c85e5cbc58348a" }
 axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "macros", "migrate", "json"] }
@@ -22,6 +22,7 @@ time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+jsonwebtoken = "9"
 
 [profile.dev]
 debug = "line-tables-only"
