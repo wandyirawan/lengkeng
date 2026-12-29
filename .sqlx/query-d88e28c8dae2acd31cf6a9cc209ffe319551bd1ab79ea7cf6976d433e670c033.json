@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, code, name, created_at, updated_at FROM locations ORDER BY code\n        ",
+  "query": "\n        SELECT id, code, name, created_at, updated_at FROM locations\n        WHERE ($1::text IS NULL OR name ILIKE $1 ESCAPE '\\' OR code ILIKE $1 ESCAPE '\\')\n        ORDER BY code, id\n        LIMIT $2 OFFSET $3\n        ",
   "describe": {
     "columns": [
       {
@@ -60,7 +60,11 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -70,5 +74,5 @@
       false
     ]
   },
-  "hash": "63f730d32386168376270700c2badb048c9df33457edcd1dbace60a30fe80b61"
+  "hash": "d88e28c8dae2acd31cf6a9cc209ffe319551bd1ab79ea7cf6976d433e670c033"
 }

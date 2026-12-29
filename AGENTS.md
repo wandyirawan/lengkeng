@@ -74,6 +74,7 @@ Resep fitur baru: migrasi → `db/` → `domain/` → `api/` → `make prepare` 
 | `/products` | POST, GET list | POST butuh token + scope | `{name, slug, category_id?, status?}` |
 | `/products/{id}` | GET (dengan `variants`), PATCH | PATCH butuh token + scope | PATCH hanya name/slug/category/status; **tidak ada field sku** |
 | `/products/{id}/variants` | POST (201), GET list | POST butuh token + scope | `{sku, option_values?, base_unit_id?, status?}`; sku duplikat = 409 |
+| `/variants/by-sku/{sku}` | GET | publik (terdaftar di registry) | varian + `product` ringkas `{id, slug, name}`; sku tak valid = 400, tak ada = 404 |
 
 Semua route API terdaftar di pomace `Registry::for_app("lengkeng", …)`
 (`src/api.rs`): route baca publik, route mutasi wajib permission
@@ -81,6 +82,14 @@ Semua route API terdaftar di pomace `Registry::for_app("lengkeng", …)`
 memuat `lengkeng`). Route yang tidak terdaftar ditolak 500 (fail-closed);
 permission kurang / aud app lain = 403; tanpa token = 401. Gate role
 lama `MUTATING_ROLES` tetap berlaku di `jwt_middleware` (lapis luar).
+
+Semua list endpoint (`GET /categories|units-of-measure|locations|products`)
+mendukung query **`q`** (substring case-insensitive atas name + slug/code),
+**`status`** dan **`category_id`** (khusus products; status tak dikenal =
+400), serta pagination terbatas **`limit`/`offset`** (default limit 50,
+maks keras 200, offset default 0; di luar rentang = 400 — tidak ada list
+unbounded). Urutan deterministik (`name`/`code`, lalu `id`) supaya paging
+stabil. Respons list tetap array polos seperti v0.
 
 Error bentuk `{"detail": "..."}`. Status tidak dikenal = 400. Produk tak
 ada = 404. Tanpa `IAM_*` (dev) registry/JWT tidak dipasang dan route
@@ -129,5 +138,6 @@ make prepare   # refresh .sqlx setelah query/migrasi baru (wajib commit)
 Test integrasi `#[sqlx::test]` terhadap Postgres nyata (db sementara per
 test). `SQLX_OFFLINE=true cargo build` hijau dari cache `.sqlx/`.
 
-Diperiksa: 2026-12-29 — tiket #2 (pomace 67503dc, registry enforcement,
-permission mutasi `lengkeng.master.write`); v0 tiket #1.
+Diperiksa: 2026-12-29 — tiket #3 (search/filter/pagination list +
+`GET /variants/by-sku/{sku}`), tiket #2 (pomace 67503dc, registry
+enforcement, permission mutasi `lengkeng.master.write`); v0 tiket #1.

@@ -86,12 +86,36 @@ pub async fn insert_category(
     .await
 }
 
-pub async fn list_categories(exec: impl PgExecutor<'_>) -> Result<Vec<Category>, sqlx::Error> {
+/// Escape karakter khusus `LIKE` (`\`, `%`, `_`) supaya `q` dicari
+/// harfiah, lalu bungkus `%…%` untuk pencarian substring case-insensitive.
+fn like_pattern(q: Option<&str>) -> Option<String> {
+    q.map(|s| {
+        let escaped = s
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    })
+}
+
+pub async fn list_categories(
+    exec: impl PgExecutor<'_>,
+    q: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Category>, sqlx::Error> {
+    let pattern = like_pattern(q);
     sqlx::query_as!(
         Category,
         r#"
-        SELECT id, slug, name, created_at, updated_at FROM categories ORDER BY name
+        SELECT id, slug, name, created_at, updated_at FROM categories
+        WHERE ($1::text IS NULL OR name ILIKE $1 ESCAPE '\' OR slug ILIKE $1 ESCAPE '\')
+        ORDER BY name, id
+        LIMIT $2 OFFSET $3
         "#,
+        pattern,
+        limit,
+        offset,
     )
     .fetch_all(exec)
     .await
@@ -115,12 +139,24 @@ pub async fn insert_unit(
     .await
 }
 
-pub async fn list_units(exec: impl PgExecutor<'_>) -> Result<Vec<UnitOfMeasure>, sqlx::Error> {
+pub async fn list_units(
+    exec: impl PgExecutor<'_>,
+    q: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<UnitOfMeasure>, sqlx::Error> {
+    let pattern = like_pattern(q);
     sqlx::query_as!(
         UnitOfMeasure,
         r#"
-        SELECT id, code, name, created_at, updated_at FROM units_of_measure ORDER BY code
+        SELECT id, code, name, created_at, updated_at FROM units_of_measure
+        WHERE ($1::text IS NULL OR name ILIKE $1 ESCAPE '\' OR code ILIKE $1 ESCAPE '\')
+        ORDER BY code, id
+        LIMIT $2 OFFSET $3
         "#,
+        pattern,
+        limit,
+        offset,
     )
     .fetch_all(exec)
     .await
@@ -144,12 +180,24 @@ pub async fn insert_location(
     .await
 }
 
-pub async fn list_locations(exec: impl PgExecutor<'_>) -> Result<Vec<Location>, sqlx::Error> {
+pub async fn list_locations(
+    exec: impl PgExecutor<'_>,
+    q: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Location>, sqlx::Error> {
+    let pattern = like_pattern(q);
     sqlx::query_as!(
         Location,
         r#"
-        SELECT id, code, name, created_at, updated_at FROM locations ORDER BY code
+        SELECT id, code, name, created_at, updated_at FROM locations
+        WHERE ($1::text IS NULL OR name ILIKE $1 ESCAPE '\' OR code ILIKE $1 ESCAPE '\')
+        ORDER BY code, id
+        LIMIT $2 OFFSET $3
         "#,
+        pattern,
+        limit,
+        offset,
     )
     .fetch_all(exec)
     .await
@@ -195,13 +243,31 @@ pub async fn product_by_id(
     .await
 }
 
-pub async fn list_products(exec: impl PgExecutor<'_>) -> Result<Vec<Product>, sqlx::Error> {
+pub async fn list_products(
+    exec: impl PgExecutor<'_>,
+    q: Option<&str>,
+    status: Option<&str>,
+    category_id: Option<Uuid>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Product>, sqlx::Error> {
+    let pattern = like_pattern(q);
     sqlx::query_as!(
         Product,
         r#"
         SELECT id, name, slug, category_id, status, created_at, updated_at
-        FROM products ORDER BY name
+        FROM products
+        WHERE ($1::text IS NULL OR name ILIKE $1 ESCAPE '\' OR slug ILIKE $1 ESCAPE '\')
+          AND ($2::text IS NULL OR status = $2)
+          AND ($3::uuid IS NULL OR category_id = $3)
+        ORDER BY name, id
+        LIMIT $4 OFFSET $5
         "#,
+        pattern,
+        status,
+        category_id,
+        limit,
+        offset,
     )
     .fetch_all(exec)
     .await

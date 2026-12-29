@@ -35,6 +35,7 @@ pub fn registry() -> Arc<Registry> {
             RouteDef::public(Method::GET, "/products"),
             RouteDef::public(Method::GET, "/products/{id}"),
             RouteDef::public(Method::GET, "/products/{id}/variants"),
+            RouteDef::public(Method::GET, "/variants/by-sku/{sku}"),
             RouteDef::protected(Method::POST, "/categories", MASTER_WRITE_PERMISSION),
             RouteDef::protected(Method::POST, "/units-of-measure", MASTER_WRITE_PERMISSION),
             RouteDef::protected(Method::POST, "/locations", MASTER_WRITE_PERMISSION),
@@ -127,6 +128,7 @@ mod tests {
             (Method::GET, "/products"),
             (Method::GET, "/products/{id}"),
             (Method::GET, "/products/{id}/variants"),
+            (Method::GET, "/variants/by-sku/{sku}"),
         ] {
             assert_eq!(
                 registry.check(&method, path),
