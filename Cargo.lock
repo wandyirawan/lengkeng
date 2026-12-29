@@ -1156,6 +1156,7 @@ dependencies = [
  "axum",
  "clap",
  "http-body-util",
+ "jsonwebtoken",
  "pomace",
  "serde",
  "serde_json",
@@ -1529,7 +1530,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "pomace"
 version = "0.1.0"
-source = "git+https://github.com/wandyirawan/pomace?rev=ddc1cdea93759e70367da26fbfe38e3e8e5043e4#ddc1cdea93759e70367da26fbfe38e3e8e5043e4"
+source = "git+https://github.com/wandyirawan/pomace?rev=67503dc8e602e725d0c2ebd0d4c85e5cbc58348a#67503dc8e602e725d0c2ebd0d4c85e5cbc58348a"
 dependencies = [
  "anyhow",
  "axum",
