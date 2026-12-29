@@ -7,8 +7,7 @@ use crate::config::Config;
 use crate::{api, state::AppState};
 
 pub fn build_app(state: AppState) -> Router {
-    let auth = state.auth.clone();
-    pomace::boot(pomace::Boot::new("lengkeng")).merge(api::routes(auth).with_state(state))
+    pomace::boot(pomace::Boot::new("lengkeng")).merge(api::routes(&state).with_state(state))
 }
 
 pub async fn run() -> anyhow::Result<()> {

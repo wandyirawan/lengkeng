@@ -1,0 +1,65 @@
+{% extends "layout.html" %}
+{% block title %}Produk{% endblock %}
+{% block crumb %}Produk{% endblock %}
+{% block content %}
+<h2>Produk</h2>
+
+<form method="get" action="/console/products" class="row">
+  <div class="field">
+    <label for="q">Cari</label>
+    <input id="q" type="text" name="q" value="{{ q }}" placeholder="nama atau slug">
+  </div>
+  <div class="field">
+    <label for="status">Status</label>
+    <select id="status" name="status">
+      <option value="" {% if status.is_empty() %}selected{% endif %}>Semua</option>
+      <option value="draft" {% if status == "draft" %}selected{% endif %}>Draft</option>
+      <option value="active" {% if status == "active" %}selected{% endif %}>Aktif</option>
+      <option value="archived" {% if status == "archived" %}selected{% endif %}>Diarsipkan</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="category_id">Kategori</label>
+    <select id="category_id" name="category_id">
+      <option value="">Semua</option>
+      {% for c in categories %}
+      <option value="{{ c.id }}" {% if c.id == category_id %}selected{% endif %}>{{ c.label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn">Cari</button>
+  <a class="btn" href="/console/products">Atur ulang</a>
+  {% if can_write %}
+  <a class="btn btn-primary" href="/console/products/new">+ Tambah produk</a>
+  {% endif %}
+</form>
+
+{% if rows.is_empty() %}
+<p class="hint">Tidak ada produk yang cocok dengan pencarian ini.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>Nama</th><th>Slug</th><th>Kategori</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><a href="/console/products/{{ r.id }}">{{ r.name }}</a></td>
+      <td><code>{{ r.slug }}</code></td>
+      <td>{{ r.category_name }}</td>
+      <td><span class="badge">{{ r.status }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<div class="pager">
+  {% if has_prev() %}
+  <a class="btn" href="/console/products?q={{ q|urlencode }}&status={{ status|urlencode }}&category_id={{ category_id|urlencode }}&limit={{ limit }}&offset={{ prev_offset() }}">Sebelumnya</a>
+  {% endif %}
+  {% if has_next %}
+  <a class="btn" href="/console/products?q={{ q|urlencode }}&status={{ status|urlencode }}&category_id={{ category_id|urlencode }}&limit={{ limit }}&offset={{ next_offset() }}">Berikutnya</a>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{% block title %}Tambah produk{% endblock %}
+{% block crumb %}<a href="/console/products">Produk</a> / Tambah{% endblock %}
+{% block content %}
+<h2>Tambah produk</h2>
+
+{% if let Some(pesan) = error %}
+<div class="alert alert-error" role="alert"><span>{{ pesan }}</span></div>
+{% endif %}
+
+<form method="post" action="/console/products" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <div class="field">
+    <label for="name">Nama produk</label>
+    <input id="name" type="text" name="name" value="{{ name }}" required autofocus>
+  </div>
+  <div class="field">
+    <label for="slug">Slug</label>
+    <input id="slug" type="text" name="slug" value="{{ slug }}" required>
+    <span class="hint">Huruf kecil a–z, angka, dan strip penghubung. Contoh: <code>kaos-polos-01</code>. Slug dipakai di URL/relasi antar sistem — tidak bisa asal ganti.</span>
+  </div>
+  <div class="field">
+    <label for="category_id">Kategori</label>
+    <select id="category_id" name="category_id">
+      <option value="">(tanpa kategori)</option>
+      {% for c in categories %}
+      <option value="{{ c.id }}" {% if c.id == category_id %}selected{% endif %}>{{ c.label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="status">Status</label>
+    <select id="status" name="status">
+      <option value="draft" {% if status == "draft" %}selected{% endif %}>Draft</option>
+      <option value="active" {% if status == "active" %}selected{% endif %}>Aktif</option>
+      <option value="archived" {% if status == "archived" %}selected{% endif %}>Diarsipkan</option>
+    </select>
+  </div>
+  <div class="row">
+    <button type="submit" class="btn btn-primary">Simpan produk</button>
+    <a class="btn" href="/console/products">Batal</a>
+  </div>
+</form>
+{% endblock %}

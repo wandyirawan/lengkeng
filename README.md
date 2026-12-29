@@ -32,4 +32,10 @@ Dengan `NATS_URL` diset, event `rumman.catalog.product.*` /
 `rumman.catalog.variant.created` terbit dari transactional outbox;
 tanpa NATS, event tertahan aman di tabel `event_outbox`.
 
+Console admin server-rendered tersedia di `http://127.0.0.1:4006/console`
+(tambah produk + varian/SKU, kelola kategori/UoM/lokasi, arsip produk —
+tanpa curl/SQL). Dengan `IAM_*` terisi, login lewat sanca (`aud=lengkeng`,
+mutasi butuh scope `lengkeng.master.write`); tanpa IAM console terbuka
+(mode dev). Detail kontrak: [AGENTS.md](AGENTS.md) §4 "Console admin".
+
 Lisensi: Apache-2.0 (lihat [LICENSE](LICENSE)).

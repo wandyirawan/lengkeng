@@ -1,0 +1,67 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block crumb %}{{ title }}{% endblock %}
+{% block content %}
+<h2>{{ title }}</h2>
+<p class="hint">{{ description }}</p>
+
+{% if let Some(pesan) = error %}
+<div class="alert alert-error" role="alert"><span>{{ pesan }}</span></div>
+{% endif %}
+
+{% if can_write %}
+<div class="card">
+  <h2>Tambah {{ title_lower }}</h2>
+  <form method="post" action="{{ action }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="row">
+      <div class="field">
+        <label for="key">{{ key_label }}</label>
+        <input id="key" type="text" name="{{ key_name }}" value="{{ form_key }}" required>
+      </div>
+      <div class="field">
+        <label for="name">Nama</label>
+        <input id="name" type="text" name="name" value="{{ form_name }}" required>
+      </div>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<form method="get" action="{{ action }}" class="row">
+  <div class="field">
+    <label for="q">Cari</label>
+    <input id="q" type="text" name="q" value="{{ q }}" placeholder="nama atau {{ key_label|lowercase }}">
+  </div>
+  <button type="submit" class="btn">Cari</button>
+  <a class="btn" href="{{ action }}">Atur ulang</a>
+</form>
+
+{% if rows.is_empty() %}
+<p class="hint">Belum ada data, atau tidak ada yang cocok dengan pencarian ini.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>{{ key_label }}</th><th>Nama</th></tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><code>{{ r.label }}</code></td>
+      <td>{{ r.name }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<div class="pager">
+  {% if has_prev() %}
+  <a class="btn" href="{{ action }}?q={{ q|urlencode }}&limit={{ limit }}&offset={{ prev_offset() }}">Sebelumnya</a>
+  {% endif %}
+  {% if has_next %}
+  <a class="btn" href="{{ action }}?q={{ q|urlencode }}&limit={{ limit }}&offset={{ next_offset() }}">Berikutnya</a>
+  {% endif %}
+</div>
+{% endblock %}
